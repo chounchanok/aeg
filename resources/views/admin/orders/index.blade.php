@@ -6,7 +6,35 @@
 @endsection
 
 @section('subcontent')
-    <h2 class="intro-y text-lg font-medium mt-10">ประวัติคำสั่งซื้อทั้งหมด (Orders)</h2>
+    <div class="intro-y flex items-center mt-10">
+        <h2 class="text-lg font-medium mr-auto">ประวัติคำสั่งซื้อทั้งหมด (Orders)</h2>
+        <a href="{{ route('admin.orders.export', request()->query()) }}" class="btn btn-success text-white">
+            <i data-lucide="download" class="w-4 h-4 mr-1"></i> Export Excel
+        </a>
+    </div>
+
+    {{-- 🌟 ตัวกรองช่วงวันที่ / สถานะ (ใช้กับทั้งรายการและไฟล์ Export) --}}
+    <form method="GET" class="intro-y box p-5 mt-5 flex flex-wrap gap-3 items-end">
+        <div>
+            <label class="form-label text-xs">ตั้งแต่วันที่สั่งซื้อ</label>
+            <input type="date" name="from" value="{{ request('from') }}" class="form-control">
+        </div>
+        <div>
+            <label class="form-label text-xs">ถึงวันที่</label>
+            <input type="date" name="to" value="{{ request('to') }}" class="form-control">
+        </div>
+        <div>
+            <label class="form-label text-xs">สถานะ</label>
+            <select name="status" class="form-select w-48">
+                <option value="">ทั้งหมด</option>
+                @foreach(\App\Http\Controllers\Admin\OrderAdminController::STATUS_LABELS as $k => $v)
+                    <option value="{{ $k }}" @selected(request('status') === $k)>{{ $v }}</option>
+                @endforeach
+            </select>
+        </div>
+        <button class="btn btn-primary">กรอง</button>
+        <a href="{{ route('admin.orders') }}" class="btn btn-outline-secondary">ล้าง</a>
+    </form>
     <div class="grid grid-cols-12 gap-6 mt-5">
         <div class="intro-y col-span-12 overflow-auto lg:overflow-visible box p-5">
             <table class="table table-report -mt-2 w-full datatable">
@@ -51,8 +79,8 @@
                                         'cancelled' => 'ยกเลิก'
                                     ];
                                 @endphp
-                                <span class="px-2 py-1 rounded-full text-xs font-medium {{ $statusColors[$order->status] }}">
-                                    {{ $statusLabels[$order->status] }}
+                                <span class="px-2 py-1 rounded-full text-xs font-medium {{ $statusColors[$order->status] ?? '' }}">
+                                    {{ $statusLabels[$order->status] ?? $order->status }}
                                 </span>
                             </td>
                             <td class="table-report__action w-56 text-center">

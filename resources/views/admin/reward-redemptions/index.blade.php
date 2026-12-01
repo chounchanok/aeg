@@ -21,6 +21,9 @@
 @section('subcontent')
     <div class="intro-y flex items-center mt-10">
         <h2 class="text-lg font-medium mr-auto">คูปอง/ของรางวัลที่ลูกค้าแลก</h2>
+        <a href="{{ route('admin.reward-redemptions.export', request()->query()) }}" class="btn btn-success text-white">
+            <i data-lucide="download" class="w-4 h-4 mr-1"></i> Export Excel
+        </a>
     </div>
 
     @if(session('success'))
@@ -67,6 +70,14 @@
                     <option value="{{ $k }}" @selected(request('status') === $k)>{{ $v }}</option>
                 @endforeach
             </select>
+        </div>
+        <div>
+            <label class="form-label text-xs">ตั้งแต่วันที่แลก</label>
+            <input type="date" name="from" value="{{ request('from') }}" class="form-control">
+        </div>
+        <div>
+            <label class="form-label text-xs">ถึงวันที่</label>
+            <input type="date" name="to" value="{{ request('to') }}" class="form-control">
         </div>
         <button class="btn btn-primary">กรอง</button>
         <a href="{{ route('admin.reward-redemptions.index') }}" class="btn btn-outline-secondary">ล้าง</a>

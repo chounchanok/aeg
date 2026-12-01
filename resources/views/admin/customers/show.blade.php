@@ -7,6 +7,11 @@
 @section('subcontent')
     <div class="intro-y flex items-center mt-8">
         <h2 class="text-lg font-medium mr-auto">รายละเอียดลูกค้า</h2>
+        @can('customers.manage')
+            <a href="{{ route('admin.customers.edit', $customer->id) }}" class="btn btn-primary mr-2">
+                <i data-lucide="edit" class="w-4 h-4 mr-1"></i> แก้ไขข้อมูลลูกค้า
+            </a>
+        @endcan
         <a href="{{ route('admin.customers') }}" class="btn btn-outline-secondary w-24">กลับ</a>
     </div>
 
@@ -322,7 +327,13 @@
         <!-- ===================== ประวัติแต้มสะสม ===================== -->
         <div class="intro-y col-span-12 lg:col-span-6">
             <div class="box p-5">
-                <div class="font-medium text-base border-b border-slate-200/60 pb-5 mb-3">ประวัติการได้รับ/ใช้แต้ม</div>
+                <div class="flex items-center border-b border-slate-200/60 pb-5 mb-3">
+                    <div class="font-medium text-base mr-auto">ประวัติการได้รับ/ใช้แต้ม</div>
+                    <a href="{{ route('admin.customers.points-history', ['customer_id' => $customer->id]) }}" class="text-xs text-primary mr-3">ดูทั้งหมด</a>
+                    <a href="{{ route('admin.customers.points-export', $customer->id) }}" class="btn btn-sm btn-success text-white">
+                        <i data-lucide="download" class="w-4 h-4 mr-1"></i> Export
+                    </a>
+                </div>
                 <div class="overflow-x-auto" style="max-height: 420px; overflow-y: auto;">
                     <table class="table table-report -mt-2 w-full">
                         <thead>

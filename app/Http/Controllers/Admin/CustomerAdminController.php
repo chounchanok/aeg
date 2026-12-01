@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use App\Services\LoyaltyTierService;
+use App\Support\XlsxExport;
 
 class CustomerAdminController extends Controller
 {
@@ -571,5 +572,220 @@ class CustomerAdminController extends Controller
         ]);
 
         return redirect()->back()->with('success', 'เพิ่มข้อมูลตู้เซฟนิรภัยให้ลูกค้าเรียบร้อยแล้ว');
+    }
+
+    // ==========================================================
+    // 🌟 ประวัติพอยท์ทั้งหมด (ได้รับ / ใช้ / ปรับเพิ่ม-ลดโดยแอดมิน) + Export Excel
+    // ==========================================================
+    public const POINT_TYPE_LABELS = [
+        'earn' => 'ได้รับแต้ม',
+        'redeem' => 'ใช้แต้ม',
+        'adjust' => 'ปรับแต้มโดยแอดมิน',
+    ];
+
+    private function pointsQuery(Request $request, ?int $userId = null)
+    {
+        $q = DB::table('point_transactions as t')
+            ->leftJoin('users as u', 't.user_id', '=', 'u.id')
+            ->leftJoin('customer_profiles as cp', 't.user_id', '=', 'cp.user_id')
+            ->leftJoin('customer_wallets as w', 't.user_id', '=', 'w.user_id')
+            ->select('t.*', 'u.username', 'u.email', 'u.phone', 'cp.first_name', 'cp.last_name', 'cp.company', 'w.member_id');
+
+        if ($userId) {
+            $q->where('t.user_id', $userId);
+        } elseif ($request->filled('customer_id')) {
+            $q->where('t.user_id', (int) $request->customer_id);
+        }
+        if ($request->filled('type') && array_key_exists($request->type, self::POINT_TYPE_LABELS)) {
+            $q->where('t.type', $request->type);
+        }
+        if ($request->direction === 'in') {
+            $q->where('t.amount', '>', 0);
+        } elseif ($request->direction === 'out') {
+            $q->where('t.amount', '<', 0);
+        }
+        if ($request->filled('from')) {
+            $q->whereDate('t.created_at', '>=', $request->from);
+        }
+        if ($request->filled('to')) {
+            $q->whereDate('t.created_at', '<=', $request->to);
+        }
+        if ($request->filled('q')) {
+            $kw = '%' . trim($request->q) . '%';
+            $q->where(function ($w) use ($kw) {
+                $w->where('u.username', 'like', $kw)->orWhere('u.phone', 'like', $kw)->orWhere('u.email', 'like', $kw)
+                  ->orWhere('cp.first_name', 'like', $kw)->orWhere('cp.last_name', 'like', $kw)->orWhere('cp.company', 'like', $kw)
+                  ->orWhere('w.member_id', 'like', $kw)->orWhere('t.description', 'like', $kw)->orWhere('t.reference_id', 'like', $kw);
+            });
+        }
+        return $q;
+    }
+
+    public function pointsHistory(Request $request)
+    {
+        $base = $this->pointsQuery($request);
+        $summary = (clone $base)->select(DB::raw(
+            'COUNT(*) as cnt, COALESCE(SUM(CASE WHEN t.amount > 0 THEN t.amount ELSE 0 END),0) as total_in, COALESCE(SUM(CASE WHEN t.amount < 0 THEN -t.amount ELSE 0 END),0) as total_out'
+        ))->first();
+
+        $transactions = $base->orderByDesc('t.created_at')->orderByDesc('t.id')->paginate(50)->withQueryString();
+
+        return view('admin.customers.points-history', [
+            'transactions' => $transactions,
+            'summary' => $summary,
+            'typeLabels' => self::POINT_TYPE_LABELS,
+            'first_level_active_index' => 'customers',
+            'second_level_active_index' => '',
+            'third_level_active_index' => '',
+        ]);
+    }
+
+    public function pointsHistoryExport(Request $request)
+    {
+        return $this->exportPoints($request, null, 'points-history-' . now()->format('Ymd-His') . '.xlsx');
+    }
+
+    public function customerPointsExport(Request $request, $id)
+    {
+        abort_unless(DB::table('users')->where('id', $id)->exists(), 404);
+        return $this->exportPoints($request, (int) $id, 'points-CUS-' . str_pad($id, 5, '0', STR_PAD_LEFT) . '-' . now()->format('Ymd') . '.xlsx');
+    }
+
+    private function exportPoints(Request $request, ?int $userId, string $filename)
+    {
+        $rows = [];
+        foreach ($this->pointsQuery($request, $userId)->orderByDesc('t.created_at')->orderByDesc('t.id')->cursor() as $t) {
+            $rows[] = [
+                XlsxExport::dt($t->created_at),
+                'CUS-' . str_pad($t->user_id, 5, '0', STR_PAD_LEFT),
+                $t->member_id ?? '',
+                trim(($t->first_name ?? '') . ' ' . ($t->last_name ?? '')) ?: ($t->username ?? ''),
+                $t->company ?? '',
+                $t->phone ?? '',
+                $t->email ?? '',
+                self::POINT_TYPE_LABELS[$t->type] ?? $t->type,
+                (int) $t->amount > 0 ? 'เพิ่ม' : 'ลด',
+                (int) $t->amount,
+                $t->reference_id ?? '',
+                $t->description ?? '',
+            ];
+        }
+
+        return XlsxExport::download($filename, [
+            'ประวัติพอยท์' => [
+                'headers' => ['วันที่-เวลา', 'รหัสลูกค้า', 'รหัสสมาชิก', 'ชื่อลูกค้า', 'บริษัท', 'เบอร์โทร', 'อีเมล', 'ประเภท', 'เพิ่ม/ลด', 'จำนวนแต้ม', 'เลขอ้างอิง', 'รายละเอียด'],
+                'rows' => $rows,
+            ],
+        ]);
+    }
+
+    // ==========================================================
+    // 🌟 แอดมินแก้ไขข้อมูลลูกค้า
+    // ==========================================================
+    public const COMPANY_TYPES = ['ร้านทอง', 'ร้านเพชรพลอยและอัญมณี', 'โรงรับจำนำ', 'โรงงาน/คลังสินค้า', 'สำนักงาน', 'อาคารและสิ่งปลูกสร้าง', 'บ้าน', 'อื่นๆ'];
+    public const SERVICE_INTERESTS = ['ระบบสัญญาณกันขโมย', 'ระบบควบคุมการเข้า-ออก', 'ระบบสัญญาณเตือนอัคคีภัย', 'ระบบกล้องวงจรปิด', 'ประกันภัยอัญมณี ทองและทรัพย์สินมูลค่าสูง', 'ประกันวินาศภัยสิ่งปลูกสร้าง', 'ประกันวินาศภัยเพื่อการขนส่งสินค้ามูลค่าสูง', 'AEG Gold Cap-Lock', 'ตู้นิรภัยให้เช่า', 'ขนส่งสินค้ามูลค่าสูง'];
+
+    public function edit($id)
+    {
+        $customer = DB::table('users')->where('id', $id)->where('role', 'customer')->first();
+        abort_unless($customer, 404);
+        $profile = DB::table('customer_profiles')->where('user_id', $id)->first();
+        $selectedServices = [];
+        if ($profile && !empty($profile->service_interesting)) {
+            $decoded = json_decode($profile->service_interesting, true);
+            $selectedServices = is_array($decoded) ? $decoded : [];
+        }
+
+        return view('admin.customers.edit', [
+            'customer' => $customer,
+            'profile' => $profile,
+            'selectedServices' => $selectedServices,
+            'companyTypes' => self::COMPANY_TYPES,
+            'serviceOptions' => array_values(array_unique(array_merge(self::SERVICE_INTERESTS, $selectedServices))),
+            'first_level_active_index' => 'customers',
+            'second_level_active_index' => '',
+            'third_level_active_index' => '',
+        ]);
+    }
+
+    public function update(Request $request, $id)
+    {
+        $customer = DB::table('users')->where('id', $id)->where('role', 'customer')->first();
+        abort_unless($customer, 404);
+
+        // จัดฟอร์แมตเบอร์ / อีเมลก่อน validate
+        $phone = preg_replace('/[^0-9+]/', '', (string) $request->phone);
+        if (str_starts_with($phone, '+66')) {
+            $phone = '0' . substr($phone, 3);
+        } elseif (str_starts_with($phone, '66') && strlen($phone) == 11) {
+            $phone = '0' . substr($phone, 2);
+        }
+        if (strlen($phone) == 9 && in_array(substr($phone, 0, 1), ['6', '8', '9'])) {
+            $phone = '0' . $phone;
+        }
+        $request->merge(['phone' => $phone !== '' ? $phone : null, 'email' => mb_strtolower(trim((string) $request->email))]);
+
+        $data = $request->validate([
+            'first_name' => 'required|string|max:255',
+            'last_name' => 'nullable|string|max:255',
+            'email' => 'required|email|max:255|unique:users,email,' . $id,
+            'phone' => ['nullable', 'regex:/^0[0-9]{8,9}$/', 'unique:users,phone,' . $id],
+            'company' => 'nullable|string|max:255',
+            'company_type' => 'nullable|string|max:255',
+            'tax_id' => 'nullable|string|max:20',
+            'branch' => 'nullable|string|max:100',
+            'gender' => 'nullable|string|max:50',
+            'birthday' => 'nullable|date',
+            'address' => 'nullable|string|max:2000',
+            'other' => 'nullable|string|max:2000',
+            'service_interesting' => 'nullable|array',
+            'service_interesting.*' => 'string|max:255',
+            'is_active' => 'nullable|boolean',
+        ], [
+            'first_name.required' => 'กรุณากรอกชื่อ',
+            'email.required' => 'กรุณากรอกอีเมล',
+            'email.email' => 'รูปแบบอีเมลไม่ถูกต้อง',
+            'email.unique' => 'อีเมลนี้มีบัญชีอื่นใช้อยู่แล้ว',
+            'phone.regex' => 'รูปแบบเบอร์โทรไม่ถูกต้อง (ตัวอย่าง 0891234567)',
+            'phone.unique' => 'เบอร์โทรนี้มีบัญชีอื่นใช้อยู่แล้ว',
+            'tax_id.max' => 'เลขผู้เสียภาษียาวเกิน 20 ตัวอักษร',
+        ]);
+
+        $profileData = [
+            'first_name' => $data['first_name'],
+            'last_name' => $data['last_name'] ?? null,
+            'phone' => $data['phone'] ?? null,
+            'company' => $data['company'] ?? null,
+            'company_type' => $data['company_type'] ?? null,
+            'tax_id' => $data['tax_id'] ?? null,
+            'branch' => $data['branch'] ?? null,
+            'gender' => $data['gender'] ?? null,
+            'birthday' => $data['birthday'] ?? null,
+            'address' => $data['address'] ?? null,
+            'other' => $data['other'] ?? null,
+            'service_interesting' => json_encode(array_values($data['service_interesting'] ?? []), JSON_UNESCAPED_UNICODE),
+            'updated_at' => now(),
+        ];
+        // ไม่เขียนคอลัมน์ที่ตารางไม่มี (กันพังบนฐานข้อมูลที่ยังไม่มีบางคอลัมน์)
+        $cols = \Illuminate\Support\Facades\Schema::getColumnListing('customer_profiles');
+        $profileData = array_intersect_key($profileData, array_flip($cols));
+
+        DB::transaction(function () use ($id, $data, $profileData, $request, $customer) {
+            DB::table('users')->where('id', $id)->update([
+                'email' => $data['email'],
+                'phone' => $data['phone'] ?? null,
+                'is_active' => $request->has('is_active') ? (bool) $request->is_active : (bool) ($customer->is_active ?? true),
+                'updated_at' => now(),
+            ]);
+            if (DB::table('customer_profiles')->where('user_id', $id)->exists()) {
+                DB::table('customer_profiles')->where('user_id', $id)->update($profileData);
+            } else {
+                DB::table('customer_profiles')->insert($profileData + ['user_id' => $id, 'created_at' => now()]);
+            }
+        });
+
+        \Illuminate\Support\Facades\Log::info('Admin updated customer profile', ['customer_id' => (int) $id, 'admin_id' => Auth::id()]);
+
+        return redirect()->route('admin.customers.show', $id)->with('success', 'บันทึกข้อมูลลูกค้าเรียบร้อยแล้ว');
     }
 }

@@ -8,6 +8,9 @@
 @section('subcontent')
     <div class="intro-y flex items-center mt-10">
         <h2 class="text-lg font-medium mr-auto">รายชื่อลูกค้าทั้งหมด (Customers)</h2>
+        <a href="{{ route('admin.customers.points-history') }}" class="btn btn-outline-secondary shadow-md mr-2">
+            <i data-lucide="history" class="w-4 h-4 mr-1"></i> ประวัติพอยท์
+        </a>
         {{-- 🌟 หน้าลูกค้าเป็น Read-only สำหรับทุกแผนก — ปุ่มเขียนแสดงเฉพาะคนที่มี customers.manage (IT) --}}
         @can('customers.manage')
         <a href="{{ route('admin.customers.tier-settings') }}" class="btn btn-outline-secondary shadow-md mr-2">

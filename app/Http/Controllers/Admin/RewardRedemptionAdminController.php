@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\DB;
  */
 class RewardRedemptionAdminController extends Controller
 {
-    public function index(Request $request)
+    // 🌟 ใช้ตัวกรองชุดเดียวกันทั้งหน้ารายการและ Export
+    private function filteredQuery(Request $request)
     {
         $query = DB::table('customer_reward_codes as c')
             ->join('rewards as r', 'c.reward_id', '=', 'r.id')
@@ -43,6 +44,19 @@ class RewardRedemptionAdminController extends Controller
                   ->orWhere('c.customer_name', 'like', $q)->orWhere('c.customer_phone', 'like', $q);
             });
         }
+        if ($request->filled('from')) {
+            $query->whereDate('c.created_at', '>=', $request->from);
+        }
+        if ($request->filled('to')) {
+            $query->whereDate('c.created_at', '<=', $request->to);
+        }
+
+        return $query;
+    }
+
+    public function index(Request $request)
+    {
+        $query = $this->filteredQuery($request);
 
         // งานที่ต้องทำก่อน: รอยืนยันการจัดส่ง / วอยเชอร์ที่ยังไม่ส่งรหัส ขึ้นบนสุด
         $codes = $query
@@ -65,6 +79,56 @@ class RewardRedemptionAdminController extends Controller
             'first_level_active_index' => 'reward-redemptions',
             'second_level_active_index' => '',
             'third_level_active_index' => '',
+        ]);
+    }
+
+    // 🌟 Export รายการคูปอง/ของรางวัลที่ลูกค้าแลก (ตามตัวกรองที่เลือกอยู่) เป็น Excel
+    public function export(Request $request)
+    {
+        $typeLabels = \App\Services\RewardService::TYPE_LABELS;
+        $statusLabels = \App\Services\RewardService::STATUS_LABELS;
+
+        $query = $this->filteredQuery($request)
+            ->leftJoin('customer_wallets as w', 'c.user_id', '=', 'w.user_id')
+            ->addSelect('u.email', 'cp.company', 'w.member_id')
+            ->orderByDesc('c.created_at');
+
+        $rows = [];
+        foreach ($query->cursor() as $c) {
+            $name = trim(($c->first_name ?? '') . ' ' . ($c->last_name ?? '')) ?: ($c->username ?? '');
+            $rows[] = [
+                \App\Support\XlsxExport::dt($c->created_at),
+                'CUS-' . str_pad($c->user_id, 5, '0', STR_PAD_LEFT),
+                $c->member_id ?? '',
+                $name,
+                $c->company ?? '',
+                $c->phone ?? '',
+                $c->email ?? '',
+                $c->reward_title ?? '',
+                $typeLabels[$c->reward_type] ?? ($c->reward_type ?? ''),
+                isset($c->points_required) ? (int) $c->points_required : '',
+                $c->code ?? '',
+                $c->voucher_code ?? '',
+                $statusLabels[$c->status] ?? $c->status,
+                $c->customer_name ?? '',
+                $c->customer_phone ?? '',
+                $c->address_text ?? '',
+                $c->shipping_carrier ?? '',
+                $c->tracking_number ?? '',
+                \App\Support\XlsxExport::dt($c->voucher_sent_at ?? null),
+                \App\Support\XlsxExport::dt($c->delivered_at ?? null),
+                \App\Support\XlsxExport::dt($c->used_at ?? null),
+                $c->admin_note ?? '',
+            ];
+        }
+
+        return \App\Support\XlsxExport::download('reward-redemptions-' . now()->format('Ymd-His') . '.xlsx', [
+            'ของรางวัลที่ลูกค้าแลก' => [
+                'headers' => ['วันที่แลก', 'รหัสลูกค้า', 'รหัสสมาชิก', 'ชื่อลูกค้า', 'บริษัท', 'เบอร์โทร', 'อีเมล', 'ของรางวัล', 'ประเภท', 'แต้มที่ใช้',
+                    'โค้ด', 'รหัสวอยเชอร์ที่ส่งให้', 'สถานะ', 'ชื่อผู้รับ', 'เบอร์ผู้รับ', 'ที่อยู่จัดส่ง', 'บริษัทขนส่ง', 'เลขพัสดุ',
+                    'วันที่ส่งรหัสวอยเชอร์', 'วันที่จัดส่งสำเร็จ', 'วันที่ใช้', 'หมายเหตุแอดมิน'],
+                'rows' => $rows,
+            ],
         ]);
     }
 

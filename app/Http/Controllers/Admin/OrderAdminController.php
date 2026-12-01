@@ -9,13 +9,39 @@ use Illuminate\Support\Facades\DB;
 
 class OrderAdminController extends Controller
 {
-    public function index()
+    public const STATUS_LABELS = [
+        'pending_payment' => 'รอชำระเงิน',
+        'paid' => 'ชำระเงินแล้ว',
+        'processing' => 'กำลังดำเนินการ',
+        'completed' => 'เสร็จสิ้น',
+        'cancelled' => 'ยกเลิก',
+    ];
+
+    // 🌟 ตัวกรองชุดเดียวกันทั้งหน้ารายการและ Export (ช่วงวันที่สั่งซื้อ / สถานะ)
+    private function filteredQuery(Request $request)
     {
-        // ดึงรายการคำสั่งซื้อ พร้อมชื่อลูกค้า
-        $orders = DB::table('orders')
+        $query = DB::table('orders')
             ->join('users', 'orders.user_id', '=', 'users.id')
             ->leftJoin('customer_profiles', 'users.id', '=', 'customer_profiles.user_id')
-            ->select('orders.*', 'users.username', 'customer_profiles.first_name', 'customer_profiles.last_name')
+            ->select('orders.*', 'users.username', 'users.email', 'users.phone', 'customer_profiles.first_name', 'customer_profiles.last_name',
+                'customer_profiles.company', 'customer_profiles.tax_id', 'customer_profiles.branch');
+
+        if ($request->filled('status') && array_key_exists($request->status, self::STATUS_LABELS)) {
+            $query->where('orders.status', $request->status);
+        }
+        if ($request->filled('from')) {
+            $query->whereDate('orders.created_at', '>=', $request->from);
+        }
+        if ($request->filled('to')) {
+            $query->whereDate('orders.created_at', '<=', $request->to);
+        }
+        return $query;
+    }
+
+    public function index(Request $request)
+    {
+        // ดึงรายการคำสั่งซื้อ พร้อมชื่อลูกค้า
+        $orders = $this->filteredQuery($request)
             ->orderBy('orders.created_at', 'desc')
             ->get();
 
@@ -24,6 +50,77 @@ class OrderAdminController extends Controller
             'first_level_active_index' => 'orders',
             'second_level_active_index' => '',
             'third_level_active_index' => ''
+        ]);
+    }
+
+    // 🌟 Export ประวัติคำสั่งซื้อเป็น Excel — ชีต 1 สรุปรายออเดอร์ / ชีต 2 รายการสินค้าในแต่ละออเดอร์
+    public function export(Request $request)
+    {
+        $orders = $this->filteredQuery($request)->orderBy('orders.created_at', 'desc')->get();
+        $items = DB::table('order_items')->whereIn('order_id', $orders->pluck('id')->all() ?: [0])->orderBy('id')->get()->groupBy('order_id');
+        $addresses = DB::table('customer_addresses')->whereIn('id', $orders->pluck('address_id')->filter()->unique()->all() ?: [0])->get()->keyBy('id');
+
+        $fmtAddr = function ($a) {
+            if (!$a) return '';
+            return trim(implode(' ', array_filter([
+                $a->contact_name ?? null, $a->contact_phone ?? null, $a->address_line ?? null,
+                !empty($a->subdistrict) ? 'ต.' . $a->subdistrict : null, !empty($a->district) ? 'อ.' . $a->district : null,
+                !empty($a->province) ? 'จ.' . $a->province : null, $a->zipcode ?? null,
+            ])));
+        };
+
+        $orderRows = [];
+        $itemRows = [];
+        foreach ($orders as $o) {
+            $name = trim(($o->first_name ?? '') . ' ' . ($o->last_name ?? '')) ?: ($o->username ?? '');
+            $its = $items->get($o->id, collect());
+            $orderRows[] = [
+                $o->order_number,
+                \App\Support\XlsxExport::dt($o->created_at),
+                self::STATUS_LABELS[$o->status] ?? $o->status,
+                'CUS-' . str_pad($o->user_id, 5, '0', STR_PAD_LEFT),
+                $name,
+                $o->company ?? '',
+                $o->tax_id ?? '',
+                $o->branch ?? '',
+                $o->phone ?? '',
+                $o->email ?? '',
+                $its->map(fn ($i) => $i->product_name . ' x' . $i->quantity)->implode(', '),
+                (float) $o->subtotal,
+                (float) $o->discount,
+                (float) $o->total_amount,
+                $o->coupon_code ?? '',
+                $o->payment_gateway ? strtoupper($o->payment_gateway) : '',
+                $o->gateway_transaction_id ?? '',
+                \App\Support\XlsxExport::dt($o->preferred_date ?? null, 'd/m/Y'),
+                $fmtAddr($o->address_id ? $addresses->get($o->address_id) : null),
+                $o->note ?? '',
+            ];
+            foreach ($its as $i) {
+                $itemRows[] = [
+                    $o->order_number,
+                    \App\Support\XlsxExport::dt($o->created_at),
+                    self::STATUS_LABELS[$o->status] ?? $o->status,
+                    $name,
+                    $i->product_name,
+                    isset($i->duration_months) && $i->duration_months ? (int) $i->duration_months : '',
+                    (int) $i->quantity,
+                    (float) $i->price,
+                    (float) $i->price * (int) $i->quantity,
+                ];
+            }
+        }
+
+        return \App\Support\XlsxExport::download('orders-' . now()->format('Ymd-His') . '.xlsx', [
+            'คำสั่งซื้อ' => [
+                'headers' => ['เลขที่ออเดอร์', 'วันที่สั่งซื้อ', 'สถานะ', 'รหัสลูกค้า', 'ชื่อลูกค้า', 'บริษัท', 'เลขผู้เสียภาษี', 'สาขา', 'เบอร์โทร', 'อีเมล',
+                    'รายการสินค้า', 'ยอดก่อนส่วนลด', 'ส่วนลด', 'ยอดสุทธิ', 'โค้ดส่วนลด', 'ช่องทางชำระ', 'เลขอ้างอิงการชำระ', 'วันที่นัดเข้าบริการ', 'ที่อยู่', 'หมายเหตุ'],
+                'rows' => $orderRows,
+            ],
+            'รายการสินค้า' => [
+                'headers' => ['เลขที่ออเดอร์', 'วันที่สั่งซื้อ', 'สถานะ', 'ชื่อลูกค้า', 'สินค้า/บริการ', 'ระยะเวลา (เดือน)', 'จำนวน', 'ราคาต่อหน่วย', 'รวม'],
+                'rows' => $itemRows,
+            ],
         ]);
     }
 

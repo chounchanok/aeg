@@ -293,6 +293,9 @@ Route::middleware('auth')->group(function() {
             // 🌟 ระดับสมาชิก / แต้มรายคน
             Route::get('/admin/customers/tier-settings', [CustomerAdminController::class, 'tierSettings'])->name('admin.customers.tier-settings');
             Route::post('/admin/customers/tier-settings', [CustomerAdminController::class, 'tierSettingsUpdate'])->name('admin.customers.tier-settings.update');
+            // 🌟 แอดมินแก้ไขข้อมูลลูกค้า
+            Route::get('/admin/customers/{id}/edit', [CustomerAdminController::class, 'edit'])->whereNumber('id')->name('admin.customers.edit');
+            Route::post('/admin/customers/{id}/update', [CustomerAdminController::class, 'update'])->whereNumber('id')->name('admin.customers.update');
             Route::post('/admin/customers/{id}/points', [CustomerAdminController::class, 'adjustPoints'])->whereNumber('id')->name('admin.customers.points.adjust');
             Route::post('/admin/customers/{id}/tier/evaluate', [CustomerAdminController::class, 'evaluateTier'])->whereNumber('id')->name('admin.customers.tier.evaluate');
 
@@ -313,6 +316,7 @@ Route::middleware('auth')->group(function() {
         // --- 🌟 คูปอง/ของรางวัลที่ลูกค้าแลก (แยกเมนูจาก "ลูกค้าและแพ็กเกจ") ---
         // ดู: ทุก role staff (เหมือนหน้าลูกค้า) / ส่งคูปอง-ส่งสินค้า-เปลี่ยนสถานะ: ต้องมี customers.manage
         Route::get('/admin/reward-redemptions', [\App\Http\Controllers\Admin\RewardRedemptionAdminController::class, 'index'])->name('admin.reward-redemptions.index');
+        Route::get('/admin/reward-redemptions/export', [\App\Http\Controllers\Admin\RewardRedemptionAdminController::class, 'export'])->name('admin.reward-redemptions.export');
         Route::get('/admin/reward-redemptions/{id}', [\App\Http\Controllers\Admin\RewardRedemptionAdminController::class, 'show'])->whereNumber('id')->name('admin.reward-redemptions.show');
         Route::middleware('permission:customers.manage')->group(function() {
             Route::post('/admin/reward-redemptions/{id}/status', [\App\Http\Controllers\Admin\RewardRedemptionAdminController::class, 'updateStatus'])->whereNumber('id')->name('admin.reward-redemptions.status');
@@ -320,6 +324,10 @@ Route::middleware('auth')->group(function() {
             Route::post('/admin/reward-redemptions/{id}/address', [\App\Http\Controllers\Admin\RewardRedemptionAdminController::class, 'updateAddress'])->whereNumber('id')->name('admin.reward-redemptions.address');
         });
 
+        // 🌟 ประวัติพอยท์ทั้งหมด + Export (ดูได้ทุก role staff เหมือนหน้าลูกค้า) — ต้องอยู่ก่อน '/admin/customers/{id}'
+        Route::get('/admin/customers/points-history', [CustomerAdminController::class, 'pointsHistory'])->name('admin.customers.points-history');
+        Route::get('/admin/customers/points-history/export', [CustomerAdminController::class, 'pointsHistoryExport'])->name('admin.customers.points-history.export');
+        Route::get('/admin/customers/{id}/points-export', [CustomerAdminController::class, 'customerPointsExport'])->whereNumber('id')->name('admin.customers.points-export');
         Route::get('/admin/customers', [CustomerAdminController::class, 'index'])->name('admin.customers');
         Route::get('/admin/customers/{id}', [CustomerAdminController::class, 'show'])->name('admin.customers.show');
 
@@ -386,6 +394,7 @@ Route::middleware('auth')->group(function() {
         // --- Orders (RBAC: security_admin, accounting) ---
         Route::middleware('permission:orders.manage')->group(function() {
             Route::get('/admin/orders', [OrderAdminController::class, 'index'])->name('admin.orders');
+            Route::get('/admin/orders/export', [OrderAdminController::class, 'export'])->name('admin.orders.export');
             Route::get('/admin/orders/{id}', [OrderAdminController::class, 'show'])->name('admin.orders.show');
             Route::post('/admin/orders/{id}/status', [OrderAdminController::class, 'updateStatus'])->name('admin.orders.status');
             // 🌟 อัปโหลดใบเสนอราคา/ใบเสร็จ ให้คำสั่งซื้อ
