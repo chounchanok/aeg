@@ -47,7 +47,7 @@
                                         $label_show = '<label class="labal-sm" style="color:red">(ยังลงทะเบียนไม่สมบูรณ์)</label>';
                                     }
                                 ?>
-                                <div class="font-medium whitespace-nowrap">{{ $c->first_name ? $c->first_name . ' ' . $c->last_name : $c->username }} <php echo $label_show; ?></div>
+                                <div class="font-medium whitespace-nowrap">{{ $c->first_name ? $c->first_name . ' ' . $c->last_name : $c->username }} <?php echo $label_show; ?></div>
                                 <div class="text-slate-500 text-xs whitespace-nowrap mt-0.5">{{ $c->email }}</div>
                             </td>
                             <td>{{ $c->company ?: '-' }}</td>
